@@ -1,0 +1,45 @@
+name: Собрать APK
+
+on:
+  push:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Сборка отладочного APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+
+      - name: Настроить Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Настроить Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Скачать Gradle Wrapper
+        run: |
+          mkdir -p gradle/wrapper
+          curl -L --fail --retry 3 \
+            https://raw.githubusercontent.com/gradle/gradle/v8.7.0/gradle/wrapper/gradle-wrapper.jar \
+            -o gradle/wrapper/gradle-wrapper.jar
+          chmod +x gradlew
+
+      - name: Собрать APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Загрузить APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spectrolizer-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
