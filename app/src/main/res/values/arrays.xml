@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="visual_presets">
+        <item>@string/preset_laser_horizon</item>
+        <item>@string/preset_bass_reactor</item>
+        <item>@string/preset_holographic</item>
+        <item>@string/preset_dual_wave</item>
+        <item>@string/preset_tunnel</item>
+    </string-array>
+    <string-array name="color_palettes">
+        <item>@string/palette_cyan_magenta</item>
+        <item>@string/palette_green</item>
+        <item>@string/palette_fire</item>
+        <item>@string/palette_ice</item>
+        <item>@string/palette_rainbow</item>
+    </string-array>
+    <string-array name="equalizer_presets">
+        <item>@string/preset_rock</item>
+        <item>@string/preset_electronic</item>
+        <item>@string/preset_pop</item>
+        <item>@string/preset_bass</item>
+        <item>@string/preset_flat</item>
+    </string-array>
+</resources>
