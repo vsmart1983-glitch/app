@@ -39,7 +39,6 @@ class VisualizerRenderer : GLSurfaceView.Renderer {
     override fun onDrawFrame(gl: GL10?) {
         time += 0.016f
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        GLES30.glEnable(GLES30.GL_PROGRAM_POINT_SIZE)
         val bass = spectrum.take(12).average().toFloat()
         val burst = (bass * sensitivity).coerceIn(0f, 1.8f)
         val (r, g, b) = paletteColor()
@@ -67,6 +66,10 @@ class VisualizerRenderer : GLSurfaceView.Renderer {
         return buf
     }
 
+    private fun MutableList<Float>.addPoints(vararg values: Float) {
+        values.forEach { add(it) }
+    }
+
     private fun drawLaserHorizon(r: Float, g: Float, b: Float, burst: Float) {
         val count = (20 + density).coerceAtMost(100)
         val points = ArrayList<Float>(count * 12)
@@ -74,8 +77,8 @@ class VisualizerRenderer : GLSurfaceView.Renderer {
             val x = -1f + i * 2f / (count - 1)
             val v = spectrum[(i * spectrum.size / count).coerceAtMost(spectrum.lastIndex)] * sensitivity
             val y = -0.10f + v * 0.9f
-            points += floatArrayOf(x, -0.18f, r, g, b, 0.9f)
-            points += floatArrayOf(x, y - burst * 0.04f, r, g, b, 1f)
+            points.addPoints(x, -0.18f, r, g, b, 0.9f)
+            points.addPoints(x, y - burst * 0.04f, r, g, b, 1f)
         }
         val lineCount = points.size
         val data = FloatArray(lineCount)
@@ -85,14 +88,14 @@ class VisualizerRenderer : GLSurfaceView.Renderer {
         val grid = ArrayList<Float>()
         for (i in 0..16) {
             val x = -1f + i * 2f / 16
-            grid += floatArrayOf(x, -0.18f, r * 0.5f, g * 0.5f, b * 0.5f, 0.6f)
-            grid += floatArrayOf(x * 0.3f, -1f, r * 0.5f, g * 0.5f, b * 0.5f, 0.4f)
+            grid.addPoints(x, -0.18f, r * 0.5f, g * 0.5f, b * 0.5f, 0.6f)
+            grid.addPoints(x * 0.3f, -1f, r * 0.5f, g * 0.5f, b * 0.5f, 0.4f)
         }
         for (i in 0..10) {
             val t = i / 10f
             val y = -0.18f - t * 0.82f
-            grid += floatArrayOf(-1f, y, r * 0.5f, g * 0.5f, b * 0.5f, 0.35f)
-            grid += floatArrayOf(1f, y, r * 0.5f, g * 0.5f, b * 0.5f, 0.35f)
+            grid.addPoints(-1f, y, r * 0.5f, g * 0.5f, b * 0.5f, 0.35f)
+            grid.addPoints(1f, y, r * 0.5f, g * 0.5f, b * 0.5f, 0.35f)
         }
         val gridData = FloatArray(grid.size)
         grid.forEachIndexed { i, f -> gridData[i] = f }
@@ -132,12 +135,12 @@ class VisualizerRenderer : GLSurfaceView.Renderer {
             val w = 0.75f / count
             val v = spectrum[(i * spectrum.size / count).coerceAtMost(spectrum.lastIndex)] * sensitivity
             val h = (0.08f + v * 0.75f).coerceAtMost(0.95f)
-            points += floatArrayOf(x - w, -0.8f, r, g, b, 0.75f)
-            points += floatArrayOf(x - w, -0.8f + h, r, g, b, 1f)
-            points += floatArrayOf(x + w, -0.8f, r, g, b, 0.75f)
-            points += floatArrayOf(x + w, -0.8f + h, r, g, b, 1f)
-            points += floatArrayOf(x - w, -0.8f + h, r, g, b, 0.9f)
-            points += floatArrayOf(x + w, -0.8f + h, r, g, b, 0.9f)
+            points.addPoints(x - w, -0.8f, r, g, b, 0.75f)
+            points.addPoints(x - w, -0.8f + h, r, g, b, 1f)
+            points.addPoints(x + w, -0.8f, r, g, b, 0.75f)
+            points.addPoints(x + w, -0.8f + h, r, g, b, 1f)
+            points.addPoints(x - w, -0.8f + h, r, g, b, 0.9f)
+            points.addPoints(x + w, -0.8f + h, r, g, b, 0.9f)
         }
         val data = FloatArray(points.size)
         points.forEachIndexed { i, f -> data[i] = f }
@@ -179,8 +182,17 @@ class VisualizerRenderer : GLSurfaceView.Renderer {
                 val a = i * 6.2831853f / segments
                 val v = spectrum[(i * spectrum.size / segments).coerceAtMost(spectrum.lastIndex)] * sensitivity
                 val rr = radius + v * 0.04f
-                points += floatArrayOf(cos(a.toDouble()).toFloat() * rr, sin(a.toDouble()).toFloat() * rr * 0.65f, r, g, b, (1f - z).coerceIn(0.12f, 0.9f))
                 val a2 = (i + 1) * 6.2831853f / segments
+                points.addPoints(
+                    cos(a.toDouble()).toFloat() * rr,
+                    sin(a.toDouble()).toFloat() * rr * 0.65f,
+                    r, g, b, (1f - z).coerceIn(0.12f, 0.9f)
+                )
+                points.addPoints(
+                    cos(a2.toDouble()).toFloat() * rr,
+                    sin(a2.toDouble()).toFloat() * rr * 0.65f,
+                    r, g, b, (1f - z).coerceIn(0.12f, 0.9f)
+                )
             }
         }
         val data = FloatArray(points.size)

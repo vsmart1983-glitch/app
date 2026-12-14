@@ -8,16 +8,15 @@ import android.content.Intent
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.Visualizer
-import android.media.session.MediaSession
 import android.net.Uri
 import android.os.Binder
 import android.os.IBinder
+import android.support.v4.media.session.MediaSessionCompat
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.session.MediaSession as Media3Session
 import android.content.Context
 
 class MediaService : android.app.Service() {
@@ -31,7 +30,7 @@ class MediaService : android.app.Service() {
     private var visualizer: Visualizer? = null
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaSessionCompat? = null
     private var tracks = mutableListOf<Track>()
     private var onSpectrum: ((FloatArray) -> Unit)? = null
     private var onState: ((Boolean, Int, Int, Int) -> Unit)? = null
@@ -55,13 +54,13 @@ class MediaService : android.app.Service() {
                 updateNotification()
             }
         })
-        mediaSession = MediaSession(this, "SpectrolizerMediaSession").apply {
-            setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = player.play()
-                override fun onPause() = player.pause()
-                override fun onSkipToNext() = player.seekToNext()
-                override fun onSkipToPrevious() = player.seekToPrevious()
-                override fun onSeekTo(pos: Long) = player.seekTo(pos)
+        mediaSession = MediaSessionCompat(this, "SpectrolizerMediaSession").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() { player.play() }
+                override fun onPause() { player.pause() }
+                override fun onSkipToNext() { player.seekToNext() }
+                override fun onSkipToPrevious() { player.seekToPrevious() }
+                override fun onSeekTo(pos: Long) { player.seekTo(pos) }
             })
             isActive = true
         }
@@ -213,7 +212,10 @@ class MediaService : android.app.Service() {
             .setOnlyAlertOnce(true)
             .setOngoing(player.isPlaying)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-            .setStyle(Notification.MediaStyle().setMediaSession(mediaSession?.sessionToken))
+            .setStyle(
+                androidx.media.app.NotificationCompat.MediaStyle()
+                    .setMediaSession(mediaSession?.sessionToken)
+            )
             .build()
     }
 
