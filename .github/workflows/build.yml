@@ -23,9 +23,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Настроить Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Скачать Gradle Wrapper
         run: |
           mkdir -p gradle/wrapper
