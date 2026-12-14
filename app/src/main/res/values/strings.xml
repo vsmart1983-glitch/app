@@ -48,4 +48,7 @@
     <string name="keep_screen_on">Не выключать экран</string>
     <string name="show_album_art">Показывать обложку альбома</string>
     <string name="visual_name">Визуализация</string>
+    <string name="folder_access_error">Не удалось открыть выбранную папку: %1$s</string>
+    <string name="unexpected_error">Произошла ошибка: %1$s</string>
+    <string name="scan_folder">Сканирование папки…</string>
 </resources>

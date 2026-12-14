@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -14,7 +13,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.provider.DocumentsContract
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
@@ -26,10 +24,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.spectrolizer.app.databinding.ActivityMainBinding
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
@@ -45,9 +47,26 @@ class MainActivity : AppCompatActivity() {
     ) { uri ->
         if (uri != null) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-            contentResolver.takePersistableUriPermission(uri, flags)
-            prefs.edit().putString("folder_uri", uri.toString()).apply()
-            scanFolder(uri)
+            lifecycleScope.launch {
+                val permissionError = withContext(Dispatchers.IO) {
+                    try {
+                        contentResolver.takePersistableUriPermission(uri, flags)
+                        null
+                    } catch (error: Exception) {
+                        error.localizedMessage ?: error.javaClass.simpleName
+                    }
+                }
+                if (permissionError != null) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        getString(R.string.folder_access_error, permissionError),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@launch
+                }
+                prefs.edit().putString("folder_uri", uri.toString()).apply()
+                scanFolder(uri)
+            }
         }
     }
 
@@ -99,6 +118,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installUncaughtExceptionHandler()
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -132,7 +152,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupService() {
         val intent = Intent(this, MediaService::class.java)
-        ContextCompat.startForegroundService(this, intent)
+        startService(intent)
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
@@ -293,59 +313,102 @@ class MainActivity : AppCompatActivity() {
         }
 
     private fun scanFolder(root: Uri) {
-        Toast.makeText(this, "Сканирование папки…", Toast.LENGTH_SHORT).show()
-        Thread {
-            val result = mutableListOf<Track>()
-            val visited = mutableSetOf<String>()
-            fun walk(uri: Uri, documentId: String) {
-                if (!visited.add(documentId)) return
-                val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri, documentId)
-                val cursor = contentResolver.query(
-                    childUri,
-                    arrayOf(
-                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                        DocumentsContract.Document.COLUMN_MIME_TYPE
-                    ),
-                    null, null, null
-                )
-                cursor?.use {
-                    val idIndex = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val nameIndex = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    val mimeIndex = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    while (it.moveToNext()) {
-                        val id = it.getString(idIndex)
-                        val name = it.getString(nameIndex) ?: ""
-                        val mime = it.getString(mimeIndex) ?: ""
-                        val fileUri = DocumentsContract.buildDocumentUriUsingTree(uri, id)
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            walk(uri, id)
-                        } else if (isSupported(name, mime)) {
-                            result += Track(fileUri, stripExtension(name))
+        Toast.makeText(this, getString(R.string.scan_folder), Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val scan = withContext(Dispatchers.IO) {
+                scanFolderOnIo(root)
+            }
+            if (scan.error != null) {
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.folder_access_error, scan.error),
+                    Toast.LENGTH_LONG
+                ).show()
+                if (scan.tracks.isEmpty()) return@launch
+            }
+            tracks = scan.tracks.toMutableList()
+            (binding.playlistRecycler.adapter as PlaylistAdapter).replace(tracks)
+            if (tracks.isEmpty()) {
+                Toast.makeText(this@MainActivity, getString(R.string.folder_empty), Toast.LENGTH_LONG).show()
+            } else {
+                val savedIndex = prefs.getInt("track_index", 0).takeIf { it in tracks.indices } ?: 0
+                service?.setTracks(tracks, savedIndex)
+                if (prefs.getBoolean("auto_resume", true)) {
+                    service?.seekTo(prefs.getLong("track_position", 0))
+                    if (prefs.getBoolean("was_playing", false)) service?.play()
+                }
+            }
+        }
+    }
+
+    private data class FolderScanResult(
+        val tracks: List<Track>,
+        val error: String? = null
+    )
+
+    private fun scanFolderOnIo(root: Uri): FolderScanResult {
+        val foundTracks = mutableListOf<Track>()
+        val scanErrors = mutableListOf<String>()
+        return try {
+            val rootDocument = DocumentFile.fromTreeUri(this, root)
+                ?: return FolderScanResult(emptyList(), "Папка недоступна")
+
+            fun walk(directory: DocumentFile) {
+                val children = try {
+                    directory.listFiles()
+                } catch (error: Exception) {
+                    scanErrors += error.localizedMessage ?: error.javaClass.simpleName
+                    return
+                }
+                for (child in children) {
+                    try {
+                        if (child.isDirectory) {
+                            walk(child)
+                        } else {
+                            val name = child.name.orEmpty()
+                            val mime = child.type.orEmpty()
+                            if (isSupported(name, mime)) {
+                                foundTracks += readTrackMetadata(child.uri, stripExtension(name))
+                            }
                         }
+                    } catch (error: Exception) {
+                        scanErrors += error.localizedMessage ?: error.javaClass.simpleName
                     }
                 }
             }
+
+            walk(rootDocument)
+            FolderScanResult(foundTracks, scanErrors.firstOrNull())
+        } catch (error: Exception) {
+            FolderScanResult(
+                foundTracks,
+                error.localizedMessage ?: error.javaClass.simpleName
+            )
+        }
+    }
+
+    private fun readTrackMetadata(uri: Uri, fallbackTitle: String): Track {
+        var retriever: MediaMetadataRetriever? = null
+        return try {
+            retriever = MediaMetadataRetriever()
+            retriever.setDataSource(this, uri)
+            Track(
+                uri = uri,
+                title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.takeIf(String::isNotBlank) ?: fallbackTitle,
+                artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?.takeIf(String::isNotBlank) ?: getString(R.string.no_artist),
+                album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty()
+            )
+        } catch (_: Exception) {
+            Track(uri, fallbackTitle)
+        } finally {
             try {
-                val rootId = DocumentsContract.getTreeDocumentId(root)
-                walk(root, rootId)
-            } catch (_: Exception) {}
-            runOnUiThread {
-                tracks = result
-                (binding.playlistRecycler.adapter as PlaylistAdapter).replace(tracks)
-                if (tracks.isEmpty()) {
-                    Toast.makeText(this, getString(R.string.folder_empty), Toast.LENGTH_LONG).show()
-                } else {
-                    service?.setTracks(tracks)
-                    val savedIndex = prefs.getInt("track_index", 0)
-                    if (prefs.getBoolean("auto_resume", true) && savedIndex in tracks.indices) {
-                        service?.setTracks(tracks, savedIndex)
-                        service?.seekTo(prefs.getLong("track_position", 0))
-                        if (prefs.getBoolean("was_playing", false)) service?.play()
-                    }
-                }
+                retriever?.release()
+            } catch (_: Exception) {
+                // Metadata retrieval is best-effort; release failures must not stop playback.
             }
-        }.start()
+        }
     }
 
     private fun isSupported(name: String, mime: String): Boolean {
@@ -382,19 +445,54 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadAlbumArt(uri: Uri) {
-        Thread {
-            val bitmap = try {
-                val retriever = MediaMetadataRetriever()
-                retriever.setDataSource(this, uri)
-                val art = retriever.embeddedPicture
-                retriever.release()
-                art?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            } catch (_: Exception) { null }
-            runOnUiThread {
-                if (bitmap != null) binding.albumArt.setImageBitmap(bitmap)
-                else binding.albumArt.setImageDrawable(null)
+        lifecycleScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                var retriever: MediaMetadataRetriever? = null
+                try {
+                    retriever = MediaMetadataRetriever()
+                    retriever.setDataSource(this@MainActivity, uri)
+                    val artwork = retriever.embeddedPicture ?: return@withContext null
+                    android.graphics.BitmapFactory.decodeByteArray(artwork, 0, artwork.size)
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    try {
+                        retriever?.release()
+                    } catch (_: Exception) {
+                        // Album art is optional and must not interrupt playback.
+                    }
+                }
             }
-        }.start()
+            if (bitmap != null) binding.albumArt.setImageBitmap(bitmap)
+            else binding.albumArt.setImageDrawable(null)
+        }
+    }
+
+    private fun installUncaughtExceptionHandler() {
+        val current = Thread.getDefaultUncaughtExceptionHandler()
+        if (current is ReadableUncaughtExceptionHandler) return
+        Thread.setDefaultUncaughtExceptionHandler(
+            ReadableUncaughtExceptionHandler(applicationContext, current)
+        )
+    }
+
+    private class ReadableUncaughtExceptionHandler(
+        private val context: Context,
+        private val delegate: Thread.UncaughtExceptionHandler?
+    ) : Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(thread: Thread, error: Throwable) {
+            try {
+                val detail = error.localizedMessage ?: error.javaClass.simpleName
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.unexpected_error, detail),
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (_: Throwable) {
+                // Preserve the original uncaught-exception handling if UI reporting is unavailable.
+            }
+            delegate?.uncaughtException(thread, error)
+        }
     }
 
     private fun updatePlayButton(isPlaying: Boolean) {

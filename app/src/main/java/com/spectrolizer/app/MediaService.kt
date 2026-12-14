@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.Visualizer
@@ -31,6 +32,7 @@ class MediaService : android.app.Service() {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var mediaSession: MediaSessionCompat? = null
+    private var foregroundStarted = false
     private var tracks = mutableListOf<Track>()
     private var onSpectrum: ((FloatArray) -> Unit)? = null
     private var onState: ((Boolean, Int, Int, Int) -> Unit)? = null
@@ -40,12 +42,18 @@ class MediaService : android.app.Service() {
         player = ExoPlayer.Builder(this).build()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) attachEffects()
-                updateNotification()
+                if (isPlaying) {
+                    promoteToForeground()
+                    attachEffects()
+                } else if (foregroundStarted) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    foregroundStarted = false
+                }
+                if (isPlaying) updateNotification()
                 onState?.invoke(isPlaying, player.currentMediaItemIndex, player.duration.coerceAtLeast(0).toInt(), player.currentPosition.toInt())
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
-                updateNotification()
+                if (foregroundStarted) updateNotification()
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (player.hasNextMediaItem()) player.seekToNext()
@@ -70,8 +78,7 @@ class MediaService : android.app.Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(1001, buildNotification())
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     fun setTracks(items: List<Track>, startIndex: Int = 0) {
@@ -114,11 +121,30 @@ class MediaService : android.app.Service() {
         onState = state
     }
 
-    private fun attachEffects() {
-        if (player.audioSessionId == 0) return
+    private fun promoteToForeground() {
         try {
-            if (visualizer == null) {
-                visualizer = Visualizer(player.audioSessionId).apply {
+            if (!foregroundStarted) {
+                startForeground(
+                    1001,
+                    buildNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+                foregroundStarted = true
+            } else {
+                updateNotification()
+            }
+        } catch (_: Throwable) {
+            foregroundStarted = false
+        }
+    }
+
+    private fun attachEffects() {
+        val audioSessionId = player.audioSessionId
+        if (!player.isPlaying || audioSessionId <= 0) return
+        if (visualizer == null) {
+            var candidate: Visualizer? = null
+            try {
+                candidate = Visualizer(audioSessionId).apply {
                     val range = Visualizer.getCaptureSizeRange()
                     captureSize = range[1].coerceAtMost(1024)
                     scalingMode = Visualizer.SCALING_MODE_NORMALIZED
@@ -148,14 +174,24 @@ class MediaService : android.app.Service() {
                     }, Visualizer.getMaxCaptureRate(), false, true)
                     enabled = true
                 }
+                visualizer = candidate
+            } catch (_: Throwable) {
+                try {
+                    candidate?.release()
+                } catch (_: Throwable) {
+                    // Hardware visualizer failures must not interrupt playback.
+                }
+                visualizer = null
             }
-            if (equalizer == null) equalizer = Equalizer(0, player.audioSessionId)
-            if (bassBoost == null) bassBoost = BassBoost(0, player.audioSessionId)
+        }
+        try {
+            if (equalizer == null) equalizer = Equalizer(0, audioSessionId)
+            if (bassBoost == null) bassBoost = BassBoost(0, audioSessionId)
             val prefs = getSharedPreferences("spectrolizer", Context.MODE_PRIVATE)
             setEqualizerPreset(prefs.getInt("eq_preset", 4))
             setBassBoost(prefs.getInt("bass_boost", 0))
-        } catch (_: RuntimeException) {
-            // Some Android car head units expose audio effects only after playback starts.
+        } catch (_: Throwable) {
+            // Audio effects are optional and must not interrupt playback.
         }
     }
 
@@ -220,7 +256,7 @@ class MediaService : android.app.Service() {
     }
 
     private fun updateNotification() {
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
+        if (foregroundStarted && android.os.Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).notify(1001, buildNotification())
         }
     }
@@ -230,6 +266,7 @@ class MediaService : android.app.Service() {
         equalizer?.release()
         bassBoost?.release()
         mediaSession?.release()
+        if (foregroundStarted) stopForeground(STOP_FOREGROUND_REMOVE)
         player.release()
         super.onDestroy()
     }
