@@ -134,7 +134,7 @@ class VisualizerRenderer : GLSurfaceView.Renderer {
             val x = -0.95f + i * 1.9f / count
             val w = 0.75f / count
             val v = spectrum[(i * spectrum.size / count).coerceAtMost(spectrum.lastIndex)] * sensitivity
-            val h = (0.08f + v * 0.75f).coerceAtMost(0.95f)
+            val h = (0.08f + v * 0.75f + burst * 0.08f).coerceAtMost(0.95f)
             points.addPoints(x - w, -0.8f, r, g, b, 0.75f)
             points.addPoints(x - w, -0.8f + h, r, g, b, 1f)
             points.addPoints(x + w, -0.8f, r, g, b, 0.75f)

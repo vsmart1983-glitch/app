@@ -23,6 +23,9 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.spectrolizer.app.databinding.ActivityMainBinding
@@ -334,8 +337,11 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, getString(R.string.folder_empty), Toast.LENGTH_LONG).show()
                 } else {
                     service?.setTracks(tracks)
-                    prefs.getInt("track_index", 0).takeIf { it in tracks.indices }?.let { index ->
-                        if (prefs.getBoolean("auto_resume", true)) service?.seekTo(prefs.getLong("track_position", 0))
+                    val savedIndex = prefs.getInt("track_index", 0)
+                    if (prefs.getBoolean("auto_resume", true) && savedIndex in tracks.indices) {
+                        service?.setTracks(tracks, savedIndex)
+                        service?.seekTo(prefs.getLong("track_position", 0))
+                        if (prefs.getBoolean("was_playing", false)) service?.play()
                     }
                 }
             }
@@ -414,10 +420,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hideSystemBars() {
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     private fun requestPermissions() {
